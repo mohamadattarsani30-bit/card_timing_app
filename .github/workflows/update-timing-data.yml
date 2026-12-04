@@ -1,0 +1,237 @@
+name: Update Half & Minute Yellow Card Data
+
+on:
+  schedule:
+    - cron: '0 6,18 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  update-timing:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Fetch Minute-by-Minute Yellow Cards & Build timing_bundle.json
+        run: |
+          mkdir -p data
+          python3 - << 'PYEOF'
+          import datetime, json, os, re, time, urllib.request, urllib.error
+
+          LEAGUES = {
+              'E0':  'eng.1',
+              'SP1': 'esp.1',
+              'I1':  'ita.1',
+              'D1':  'ger.1',
+              'F1':  'fra.1',
+              'P1':  'por.1',
+              'T1':  'tur.1',
+              'N1':  'ned.1'
+          }
+
+          HEADERS = {
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+              'Accept': 'application/json'
+          }
+
+          def fetch_json(url, retries=3, base_delay=1.8):
+              for attempt in range(retries):
+                  try:
+                      req = urllib.request.Request(url, headers=HEADERS)
+                      with urllib.request.urlopen(req, timeout=18) as resp:
+                          return json.loads(resp.read().decode('utf-8'))
+                  except urllib.error.HTTPError as e:
+                      if e.code == 429:
+                          wait = min(int(e.headers.get('Retry-After', base_delay * (2 ** attempt))), 25)
+                          print(f"429 Rate limit on {url}, sleeping {wait}s...")
+                          time.sleep(wait)
+                      elif e.code in (500, 502, 503, 504):
+                          time.sleep(base_delay * (2 ** attempt))
+                      else:
+                          return None
+                  except Exception as e:
+                      print(f"Retry {attempt+1} for {url}: {e}")
+                      time.sleep(base_delay * (2 ** attempt))
+              return None
+
+          def parse_card_bucket(clock_str, period=None):
+              """
+              Maps a football timestamp into one of 6 buckets:
+                0: 1st Half Early (1-15)
+                1: 1st Half Mid   (16-30)
+                2: 1st Half Late  (31-45+)
+                3: 2nd Half Early (46-60)
+                4: 2nd Half Mid   (61-75)
+                5: 2nd Half Late  (76-90+)
+              """
+              s = str(clock_str or '').strip().replace(' ', '')
+              m = re.match(r'^(\d+)(?:\'?\+(\d+))?', s)
+              if not m:
+                  return None, None
+              base = int(m.group(1))
+              added = int(m.group(2)) if m.group(2) else 0
+
+              if period in (1, '1'):
+                  half = 1
+              elif period in (2, '2'):
+                  half = 2
+              else:
+                  # 45'+X is stoppage time of 1st half (base == 45)
+                  half = 1 if base <= 45 else 2
+
+              if half == 1:
+                  bucket = 0 if base <= 15 else (1 if base <= 30 else 2)
+              else:
+                  bucket = 3 if base <= 60 else (4 if base <= 75 else 5)
+
+              lbl = f"{base}+{added}'" if added else f"{base}'"
+              return bucket, lbl
+
+          def is_yellow_event(d):
+              if d.get('yellowCard') is True:
+                  return True
+              t = d.get('type') or {}
+              tid = str(t.get('id', ''))
+              txt = str(t.get('text', '')).lower()
+              return tid == '94' or ('yellow' in txt)
+
+          # Load existing bundle for incremental updates (prevents redundant API calls)
+          bundle_path = 'data/timing_bundle.json'
+          existing_matches = {}
+          if os.path.exists(bundle_path):
+              try:
+                  with open(bundle_path, encoding='utf-8') as f:
+                      prev = json.load(f)
+                  for m in prev.get('matches', []):
+                      existing_matches[str(m['id'])] = m
+              except Exception:
+                  pass
+
+          today = datetime.datetime.utcnow().date()
+          season_year = today.year if today.month >= 8 else today.year - 1
+          season_start = datetime.date(season_year, 8, 1)
+
+          # Full season backfill on first run; only last 12 days on subsequent runs
+          if len(existing_matches) < 150:
+              scan_start = season_start
+          else:
+              scan_start = max(season_start, today - datetime.timedelta(days=12))
+
+          scan_end = today + datetime.timedelta(days=14)
+
+          # Build 15-day date windows
+          windows = []
+          cur = scan_start
+          while cur <= scan_end:
+              nxt = min(cur + datetime.timedelta(days=14), scan_end)
+              windows.append((cur.strftime('%Y%m%d'), nxt.strftime('%Y%m%d')))
+              cur = nxt + datetime.timedelta(days=1)
+
+          upcoming_map = {}
+
+          for code, slug in LEAGUES.items():
+              print(f"Scanning {code} ({slug}) across {len(windows)} windows...")
+              for w_start, w_end in windows:
+                  time.sleep(0.55)
+                  url = f"https://site.api.espn.com/apis/site/v2/sports/soccer/{slug}/scoreboard?dates={w_start}-{w_end}&limit=100"
+                  payload = fetch_json(url)
+                  if not payload:
+                      continue
+
+                  for ev in payload.get('events', []):
+                      ev_id = str(ev.get('id', ''))
+                      if not ev_id:
+                          continue
+                      comps = ev.get('competitions') or []
+                      if not comps:
+                          continue
+                      comp = comps[0]
+                      competitors = comp.get('competitors') or []
+                      home_c = next((c for c in competitors if c.get('homeAway') == 'home'), None)
+                      away_c = next((c for c in competitors if c.get('homeAway') == 'away'), None)
+                      if not home_c or not away_c:
+                          continue
+
+                      h_id = str(home_c.get('team', {}).get('id', ''))
+                      a_id = str(away_c.get('team', {}).get('id', ''))
+                      h_name = home_c.get('team', {}).get('shortDisplayName') or home_c.get('team', {}).get('displayName', '')
+                      a_name = away_c.get('team', {}).get('shortDisplayName') or away_c.get('team', {}).get('displayName', '')
+                      iso_dt = (ev.get('date') or '')[:10]
+                      state = ev.get('status', {}).get('type', {}).get('state', '')
+
+                      if state == 'pre' and iso_dt >= today.isoformat():
+                          upcoming_map[ev_id] = {
+                              'id': ev_id,
+                              'div': code,
+                              'dt': iso_dt,
+                              'h': h_name,
+                              'a': a_name
+                          }
+                      elif state == 'post':
+                          hb = [0, 0, 0, 0, 0, 0]
+                          ab = [0, 0, 0, 0, 0, 0]
+                          mins = []
+
+                          for d in (comp.get('details') or []):
+                              if not is_yellow_event(d):
+                                  continue
+                              clk = (d.get('clock') or {}).get('displayValue', '')
+                              period = (d.get('period') or {}).get('number') if isinstance(d.get('period'), dict) else d.get('period')
+                              bucket, lbl = parse_card_bucket(clk, period)
+                              if bucket is None:
+                                  continue
+                              tid = str((d.get('team') or {}).get('id', ''))
+                              if tid == h_id:
+                                  hb[bucket] += 1
+                                  mins.append(f"H:{lbl}")
+                              elif tid == a_id:
+                                  ab[bucket] += 1
+                                  mins.append(f"A:{lbl}")
+                              else:
+                                  # Fallback if team id omitted
+                                  hb[bucket] += 1
+                                  mins.append(lbl)
+
+                          existing_matches[ev_id] = {
+                              'id': ev_id,
+                              'div': code,
+                              'dt': iso_dt,
+                              'h': h_name,
+                              'a': a_name,
+                              'hb': hb,
+                              'ab': ab,
+                              'm': mins
+                          }
+
+          # Keep only current season matches & sort newest first
+          season_prefix = season_start.isoformat()
+          matches_list = [m for m in existing_matches.values() if m.get('dt', '') >= season_prefix]
+          matches_list.sort(key=lambda x: (x['dt'], x['id']), reverse=True)
+
+          upcoming_list = list(upcoming_map.values())
+          upcoming_list.sort(key=lambda x: (x['dt'], x['div']))
+
+          now_utc = datetime.datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC')
+          out_bundle = {
+              'updated_at': now_utc,
+              'season': f"{season_year}/{str(season_year+1)[-2:]}",
+              'matches': matches_list,
+              'upcoming': upcoming_list
+          }
+
+          with open(bundle_path, 'w', encoding='utf-8') as f:
+              json.dump(out_bundle, f, ensure_ascii=False, separators=(',', ':'))
+
+          print(f"Done! {len(matches_list)} completed matches, {len(upcoming_list)} upcoming fixtures ({os.path.getsize(bundle_path)/1024:.1f} KB)")
+          PYEOF
+
+      - name: Commit & Push Updated Timing Bundle
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add data/timing_bundle.json
+          git diff --staged --quiet || git commit -m "Update half & minute yellow card bundle"
+          git push
