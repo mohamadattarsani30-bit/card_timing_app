@@ -1,4 +1,4 @@
-name: Update Half & Minute Yellow Card Data
+name: Update Last-6 Yellow Card Timing Data
 
 on:
   schedule:
@@ -15,11 +15,13 @@ jobs:
       - name: Checkout Repository
         uses: actions/checkout@v4
 
-      - name: Fetch Minute-by-Minute Yellow Cards & Build timing_bundle.json
+      - name: Fetch Last-6 Matches & Exact Yellow Card Minutes
         run: |
           mkdir -p data
+          python3 -c "import requests" 2>/dev/null || pip install -q requests
           python3 - << 'PYEOF'
-          import datetime, json, os, re, time, urllib.request, urllib.error
+          import concurrent.futures, datetime, json, os, re, sys, time
+          import requests
 
           LEAGUES = {
               'E0':  'eng.1',
@@ -32,43 +34,44 @@ jobs:
               'N1':  'ned.1'
           }
 
-          HEADERS = {
-              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
-              'Accept': 'application/json'
-          }
+          session = requests.Session()
+          session.headers.update({
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/128.0.0.0 Safari/537.36',
+              'Accept': 'application/json, text/plain, */*',
+              'Accept-Language': 'en-US,en;q=0.9'
+          })
 
-          def fetch_json(url, retries=3, base_delay=1.8):
+          err_logs = 0
+
+          def fetch_json(url, retries=3, base_delay=1.5):
+              global err_logs
               for attempt in range(retries):
                   try:
-                      req = urllib.request.Request(url, headers=HEADERS)
-                      with urllib.request.urlopen(req, timeout=18) as resp:
-                          return json.loads(resp.read().decode('utf-8'))
-                  except urllib.error.HTTPError as e:
-                      if e.code == 429:
-                          wait = min(int(e.headers.get('Retry-After', base_delay * (2 ** attempt))), 25)
-                          print(f"429 Rate limit on {url}, sleeping {wait}s...")
+                      r = session.get(url, timeout=20)
+                      if r.status_code == 200:
+                          return r.json()
+                      if r.status_code == 429:
+                          wait = min(int(r.headers.get('Retry-After', base_delay * (2 ** attempt))), 25)
+                          print(f"429 rate-limit, waiting {wait}s...")
                           time.sleep(wait)
-                      elif e.code in (500, 502, 503, 504):
+                          continue
+                      if r.status_code in (500, 502, 503, 504):
                           time.sleep(base_delay * (2 ** attempt))
-                      else:
-                          return None
+                          continue
+                      if err_logs < 10:
+                          print(f"HTTP {r.status_code} on {url} -> {r.text[:120]}")
+                          err_logs += 1
+                      return None
                   except Exception as e:
-                      print(f"Retry {attempt+1} for {url}: {e}")
+                      if attempt == retries - 1 and err_logs < 10:
+                          print(f"Request error on {url}: {e}")
+                          err_logs += 1
                       time.sleep(base_delay * (2 ** attempt))
               return None
 
           def parse_card_bucket(clock_str, period=None):
-              """
-              Maps a football timestamp into one of 6 buckets:
-                0: 1st Half Early (1-15)
-                1: 1st Half Mid   (16-30)
-                2: 1st Half Late  (31-45+)
-                3: 2nd Half Early (46-60)
-                4: 2nd Half Mid   (61-75)
-                5: 2nd Half Late  (76-90+)
-              """
               s = str(clock_str or '').strip().replace(' ', '')
-              m = re.match(r'^(\d+)(?:\'?\+(\d+))?', s)
+              m = re.match(r"^(\d+)(?:'?\+(\d+))?", s)
               if not m:
                   return None, None
               base = int(m.group(1))
@@ -79,7 +82,6 @@ jobs:
               elif period in (2, '2'):
                   half = 2
               else:
-                  # 45'+X is stoppage time of 1st half (base == 45)
                   half = 1 if base <= 45 else 2
 
               if half == 1:
@@ -90,15 +92,55 @@ jobs:
               lbl = f"{base}+{added}'" if added else f"{base}'"
               return bucket, lbl
 
-          def is_yellow_event(d):
-              if d.get('yellowCard') is True:
+          def is_yellow(ev_obj):
+              if ev_obj.get('yellowCard') is True:
                   return True
-              t = d.get('type') or {}
+              t = ev_obj.get('type') or {}
               tid = str(t.get('id', ''))
               txt = str(t.get('text', '')).lower()
-              return tid == '94' or ('yellow' in txt)
+              if tid == '94':
+                  return True
+              if 'yellow' in txt:
+                  return True
+              return False
 
-          # Load existing bundle for incremental updates (prevents redundant API calls)
+          def extract_cards_from_events(events_list, h_id, a_id, h_names, a_names):
+              hb = [0, 0, 0, 0, 0, 0]
+              ab = [0, 0, 0, 0, 0, 0]
+              hm, am = [], []
+              for d in (events_list or []):
+                  if not is_yellow(d):
+                      continue
+                  clk = (d.get('clock') or {}).get('displayValue', '')
+                  p_obj = d.get('period')
+                  period = p_obj.get('number') if isinstance(p_obj, dict) else p_obj
+                  bucket, lbl = parse_card_bucket(clk, period)
+                  if bucket is None:
+                      continue
+                  team_obj = d.get('team') or {}
+                  tid = str(team_obj.get('id', ''))
+                  tname = str(team_obj.get('displayName', '')).lower()
+                  if tid and tid == h_id:
+                      hb[bucket] += 1
+                      hm.append(lbl)
+                  elif tid and tid == a_id:
+                      ab[bucket] += 1
+                      am.append(lbl)
+                  elif tname and tname in h_names:
+                      hb[bucket] += 1
+                      hm.append(lbl)
+                  elif tname and tname in a_names:
+                      ab[bucket] += 1
+                      am.append(lbl)
+                  else:
+                      hb[bucket] += 1
+                      hm.append(lbl)
+              return hb, ab, hm, am
+
+          # Quick connectivity diagnostic probe
+          probe = fetch_json("https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard")
+          print(f"ESPN probe -> events returned: {len((probe or {}).get('events', []))}")
+
           bundle_path = 'data/timing_bundle.json'
           existing_matches = {}
           if os.path.exists(bundle_path):
@@ -110,33 +152,32 @@ jobs:
               except Exception:
                   pass
 
-          today = datetime.datetime.utcnow().date()
-          season_year = today.year if today.month >= 8 else today.year - 1
-          season_start = datetime.date(season_year, 8, 1)
+          now_dt = datetime.datetime.now(datetime.timezone.utc)
+          today = now_dt.date()
 
-          # Full season backfill on first run; only last 12 days on subsequent runs
-          if len(existing_matches) < 150:
-              scan_start = season_start
+          # Scan last 95 days on first run (to guarantee >= 6 matches per team); 16 days on daily updates
+          if len(existing_matches) < 200:
+              scan_start = today - datetime.timedelta(days=95)
           else:
-              scan_start = max(season_start, today - datetime.timedelta(days=12))
+              scan_start = today - datetime.timedelta(days=16)
 
           scan_end = today + datetime.timedelta(days=14)
 
-          # Build 15-day date windows
           windows = []
           cur = scan_start
           while cur <= scan_end:
-              nxt = min(cur + datetime.timedelta(days=14), scan_end)
+              nxt = min(cur + datetime.timedelta(days=13), scan_end)
               windows.append((cur.strftime('%Y%m%d'), nxt.strftime('%Y%m%d')))
               cur = nxt + datetime.timedelta(days=1)
 
           upcoming_map = {}
+          meta_for_enrichment = {}
 
           for code, slug in LEAGUES.items():
-              print(f"Scanning {code} ({slug}) across {len(windows)} windows...")
+              found_post, found_pre = 0, 0
               for w_start, w_end in windows:
-                  time.sleep(0.55)
-                  url = f"https://site.api.espn.com/apis/site/v2/sports/soccer/{slug}/scoreboard?dates={w_start}-{w_end}&limit=100"
+                  time.sleep(0.3)
+                  url = f"https://site.api.espn.com/apis/site/v2/sports/soccer/{slug}/scoreboard?dates={w_start}-{w_end}"
                   payload = fetch_json(url)
                   if not payload:
                       continue
@@ -155,83 +196,107 @@ jobs:
                       if not home_c or not away_c:
                           continue
 
-                      h_id = str(home_c.get('team', {}).get('id', ''))
-                      a_id = str(away_c.get('team', {}).get('id', ''))
-                      h_name = home_c.get('team', {}).get('shortDisplayName') or home_c.get('team', {}).get('displayName', '')
-                      a_name = away_c.get('team', {}).get('shortDisplayName') or away_c.get('team', {}).get('displayName', '')
+                      ht = home_c.get('team') or {}
+                      at = away_c.get('team') or {}
+                      h_id = str(ht.get('id', ''))
+                      a_id = str(at.get('id', ''))
+                      h_name = ht.get('shortDisplayName') or ht.get('displayName', '')
+                      a_name = at.get('shortDisplayName') or at.get('displayName', '')
                       iso_dt = (ev.get('date') or '')[:10]
-                      state = ev.get('status', {}).get('type', {}).get('state', '')
 
-                      if state == 'pre' and iso_dt >= today.isoformat():
+                      st_type = (comp.get('status') or ev.get('status') or {}).get('type') or {}
+                      state = st_type.get('state', '')
+                      completed = st_type.get('completed', False)
+
+                      if state == 'pre' and iso_dt >= (today - datetime.timedelta(days=1)).isoformat():
                           upcoming_map[ev_id] = {
-                              'id': ev_id,
-                              'div': code,
-                              'dt': iso_dt,
-                              'h': h_name,
-                              'a': a_name
+                              'id': ev_id, 'div': code, 'dt': iso_dt, 'h': h_name, 'a': a_name
                           }
-                      elif state == 'post':
-                          hb = [0, 0, 0, 0, 0, 0]
-                          ab = [0, 0, 0, 0, 0, 0]
-                          mins = []
+                          found_pre += 1
+                      elif state == 'post' or completed is True:
+                          found_post += 1
+                          if ev_id not in existing_matches or existing_matches[ev_id].get('v') != 2:
+                              h_names = {str(ht.get('displayName', '')).lower(), h_name.lower()}
+                              a_names = {str(at.get('displayName', '')).lower(), a_name.lower()}
+                              hb, ab, hm, am = extract_cards_from_events(
+                                  comp.get('details'), h_id, a_id, h_names, a_names
+                              )
+                              existing_matches[ev_id] = {
+                                  'id': ev_id, 'div': code, 'dt': iso_dt,
+                                  'h': h_name, 'a': a_name,
+                                  'hb': hb, 'ab': ab, 'hm': hm, 'am': am,
+                                  'v': 1
+                              }
+                              meta_for_enrichment[ev_id] = (slug, h_id, a_id, h_names, a_names)
 
-                          for d in (comp.get('details') or []):
-                              if not is_yellow_event(d):
-                                  continue
-                              clk = (d.get('clock') or {}).get('displayValue', '')
-                              period = (d.get('period') or {}).get('number') if isinstance(d.get('period'), dict) else d.get('period')
-                              bucket, lbl = parse_card_bucket(clk, period)
-                              if bucket is None:
-                                  continue
-                              tid = str((d.get('team') or {}).get('id', ''))
-                              if tid == h_id:
-                                  hb[bucket] += 1
-                                  mins.append(f"H:{lbl}")
-                              elif tid == a_id:
-                                  ab[bucket] += 1
-                                  mins.append(f"A:{lbl}")
-                              else:
-                                  # Fallback if team id omitted
-                                  hb[bucket] += 1
-                                  mins.append(lbl)
+              print(f"{code} ({slug}): {found_post} completed, {found_pre} upcoming")
 
-                          existing_matches[ev_id] = {
-                              'id': ev_id,
-                              'div': code,
-                              'dt': iso_dt,
-                              'h': h_name,
-                              'a': a_name,
-                              'hb': hb,
-                              'ab': ab,
-                              'm': mins
-                          }
+          # Keep newest matches so every team has up to 7 recent games (guarantees full Last 6)
+          all_sorted = sorted(existing_matches.values(), key=lambda x: (x['dt'], x['id']), reverse=True)
+          team_counts = {}
+          kept_matches = []
+          for m in all_sorted:
+              hk = (m['div'], m['h'])
+              ak = (m['div'], m['a'])
+              if team_counts.get(hk, 0) < 7 or team_counts.get(ak, 0) < 7:
+                  kept_matches.append(m)
+                  team_counts[hk] = team_counts.get(hk, 0) + 1
+                  team_counts[ak] = team_counts.get(ak, 0) + 1
 
-          # Keep only current season matches & sort newest first
-          season_prefix = season_start.isoformat()
-          matches_list = [m for m in existing_matches.values() if m.get('dt', '') >= season_prefix]
-          matches_list.sort(key=lambda x: (x['dt'], x['id']), reverse=True)
+          # Enrich only newly kept matches from ESPN summary endpoint to get exact yellow card minutes
+          to_enrich = [m for m in kept_matches if m.get('v') != 2 and m['id'] in meta_for_enrichment]
+          print(f"Enriching {len(to_enrich)} matches with exact yellow card minutes from ESPN summary...")
 
-          upcoming_list = list(upcoming_map.values())
-          upcoming_list.sort(key=lambda x: (x['dt'], x['div']))
+          def enrich_match(m):
+              slug, h_id, a_id, h_names, a_names = meta_for_enrichment[m['id']]
+              time.sleep(0.12)
+              url = f"https://site.api.espn.com/apis/site/v2/sports/soccer/{slug}/summary?event={m['id']}"
+              summ = fetch_json(url, retries=2, base_delay=1.0)
+              if not summ:
+                  return
+              events = summ.get('keyEvents') or []
+              hb, ab, hm, am = extract_cards_from_events(events, h_id, a_id, h_names, a_names)
+              if sum(hb) + sum(ab) == 0:
+                  hdr_comps = (summ.get('header') or {}).get('competitions') or []
+                  if hdr_comps:
+                      hb2, ab2, hm2, am2 = extract_cards_from_events(
+                          hdr_comps[0].get('details'), h_id, a_id, h_names, a_names
+                      )
+                      if sum(hb2) + sum(ab2) > 0:
+                          hb, ab, hm, am = hb2, ab2, hm2, am2
+              if sum(hb) + sum(ab) >= sum(m['hb']) + sum(m['ab']):
+                  m['hb'], m['ab'], m['hm'], m['am'] = hb, ab, hm, am
+              m['v'] = 2
 
-          now_utc = datetime.datetime.utcnow().strftime('%Y-%m-%d %H:%M UTC')
+          with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+              list(pool.map(enrich_match, to_enrich))
+
+          upcoming_list = sorted(upcoming_map.values(), key=lambda x: (x['dt'], x['div']))
+
+          if len(kept_matches) == 0 and len(upcoming_list) == 0:
+              print("ERROR: 0 matches fetched. Refusing to overwrite bundle with empty data.")
+              sys.exit(1)
+
+          now_utc = now_dt.strftime('%Y-%m-%d %H:%M UTC')
           out_bundle = {
               'updated_at': now_utc,
-              'season': f"{season_year}/{str(season_year+1)[-2:]}",
-              'matches': matches_list,
+              'window': 'Last 6 Matches',
+              'matches': kept_matches,
               'upcoming': upcoming_list
           }
 
           with open(bundle_path, 'w', encoding='utf-8') as f:
               json.dump(out_bundle, f, ensure_ascii=False, separators=(',', ':'))
 
-          print(f"Done! {len(matches_list)} completed matches, {len(upcoming_list)} upcoming fixtures ({os.path.getsize(bundle_path)/1024:.1f} KB)")
+          total_yellows = sum(sum(m['hb']) + sum(m['ab']) for m in kept_matches)
+          print(f"SUCCESS! Saved {len(kept_matches)} matches ({total_yellows} yellow cards) & {len(upcoming_list)} upcoming ({os.path.getsize(bundle_path)/1024:.1f} KB)")
           PYEOF
 
-      - name: Commit & Push Updated Timing Bundle
+      - name: Commit, Push & Purge jsDelivr Cache
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add data/timing_bundle.json
-          git diff --staged --quiet || git commit -m "Update half & minute yellow card bundle"
+          git diff --staged --quiet || git commit -m "Update last-6 yellow card timing bundle"
           git push
+          curl -fsS "https://purge.jsdelivr.net/gh/${GITHUB_REPOSITORY}@main/data/timing_bundle.json" || true
