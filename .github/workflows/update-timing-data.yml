@@ -43,7 +43,7 @@ jobs:
 
           err_logs = 0
 
-          def fetch_json(url, retries=3, base_delay=1.5):
+          def fetch_json(url, retries=3, base_delay=1.2):
               global err_logs
               for attempt in range(retries):
                   try:
@@ -58,12 +58,12 @@ jobs:
                       if r.status_code in (500, 502, 503, 504):
                           time.sleep(base_delay * (2 ** attempt))
                           continue
-                      if err_logs < 10:
+                      if err_logs < 8:
                           print(f"HTTP {r.status_code} on {url} -> {r.text[:120]}")
                           err_logs += 1
                       return None
                   except Exception as e:
-                      if attempt == retries - 1 and err_logs < 10:
+                      if attempt == retries - 1 and err_logs < 8:
                           print(f"Request error on {url}: {e}")
                           err_logs += 1
                       time.sleep(base_delay * (2 ** attempt))
@@ -98,11 +98,7 @@ jobs:
               t = ev_obj.get('type') or {}
               tid = str(t.get('id', ''))
               txt = str(t.get('text', '')).lower()
-              if tid == '94':
-                  return True
-              if 'yellow' in txt:
-                  return True
-              return False
+              return tid == '94' or ('yellow' in txt)
 
           def extract_cards_from_events(events_list, h_id, a_id, h_names, a_names):
               hb = [0, 0, 0, 0, 0, 0]
@@ -137,9 +133,28 @@ jobs:
                       hm.append(lbl)
               return hb, ab, hm, am
 
-          # Quick connectivity diagnostic probe
-          probe = fetch_json("https://site.api.espn.com/apis/site/v2/sports/soccer/eng.1/scoreboard")
-          print(f"ESPN probe -> events returned: {len((probe or {}).get('events', []))}")
+          def get_months(d_start, d_end):
+              months = []
+              y, m = d_start.year, d_start.month
+              while (y, m) <= (d_end.year, d_end.month):
+                  months.append(f"{y}{m:02d}")
+                  m += 1
+                  if m > 12:
+                      m = 1
+                      y += 1
+              return months
+
+          def extract_calendar_days(payload, d_start, d_end):
+              days = set()
+              for lg in (payload or {}).get('leagues', []):
+                  for entry in lg.get('calendar', []) or []:
+                      raw = entry if isinstance(entry, str) else (entry.get('startDate') or entry.get('value') or '')
+                      m = re.match(r'^(\d{4})-(\d{2})-(\d{2})', str(raw))
+                      if m:
+                          dt = datetime.date(int(m.group(1)), int(m.group(2)), int(m.group(3)))
+                          if d_start <= dt <= d_end:
+                              days.add(dt.strftime('%Y%m%d'))
+              return sorted(days)
 
           bundle_path = 'data/timing_bundle.json'
           existing_matches = {}
@@ -155,83 +170,116 @@ jobs:
           now_dt = datetime.datetime.now(datetime.timezone.utc)
           today = now_dt.date()
 
-          # Scan last 95 days on first run (to guarantee >= 6 matches per team); 16 days on daily updates
+          # Scan last 95 days on initial build; last 18 days on daily incremental updates
           if len(existing_matches) < 200:
               scan_start = today - datetime.timedelta(days=95)
           else:
-              scan_start = today - datetime.timedelta(days=16)
+              scan_start = today - datetime.timedelta(days=18)
 
           scan_end = today + datetime.timedelta(days=14)
-
-          windows = []
-          cur = scan_start
-          while cur <= scan_end:
-              nxt = min(cur + datetime.timedelta(days=13), scan_end)
-              windows.append((cur.strftime('%Y%m%d'), nxt.strftime('%Y%m%d')))
-              cur = nxt + datetime.timedelta(days=1)
+          months_to_scan = get_months(scan_start, scan_end)
+          print(f"Scan range: {scan_start} to {scan_end} | Months: {months_to_scan}")
 
           upcoming_map = {}
           meta_for_enrichment = {}
 
-          for code, slug in LEAGUES.items():
-              found_post, found_pre = 0, 0
-              for w_start, w_end in windows:
-                  time.sleep(0.3)
-                  url = f"https://site.api.espn.com/apis/site/v2/sports/soccer/{slug}/scoreboard?dates={w_start}-{w_end}"
-                  payload = fetch_json(url)
-                  if not payload:
+          def ingest_events(events, code, slug):
+              cnt_post, cnt_pre = 0, 0
+              for ev in (events or []):
+                  ev_id = str(ev.get('id', ''))
+                  if not ev_id:
+                      continue
+                  comps = ev.get('competitions') or []
+                  if not comps:
+                      continue
+                  comp = comps[0]
+                  competitors = comp.get('competitors') or []
+                  home_c = next((c for c in competitors if c.get('homeAway') == 'home'), None)
+                  away_c = next((c for c in competitors if c.get('homeAway') == 'away'), None)
+                  if not home_c or not away_c:
                       continue
 
-                  for ev in payload.get('events', []):
-                      ev_id = str(ev.get('id', ''))
-                      if not ev_id:
-                          continue
-                      comps = ev.get('competitions') or []
-                      if not comps:
-                          continue
-                      comp = comps[0]
-                      competitors = comp.get('competitors') or []
-                      home_c = next((c for c in competitors if c.get('homeAway') == 'home'), None)
-                      away_c = next((c for c in competitors if c.get('homeAway') == 'away'), None)
-                      if not home_c or not away_c:
-                          continue
+                  ht = home_c.get('team') or {}
+                  at = away_c.get('team') or {}
+                  h_id = str(ht.get('id', ''))
+                  a_id = str(at.get('id', ''))
+                  h_name = ht.get('shortDisplayName') or ht.get('displayName', '')
+                  a_name = at.get('shortDisplayName') or at.get('displayName', '')
+                  iso_dt = (ev.get('date') or '')[:10]
+                  if iso_dt and (iso_dt < scan_start.isoformat() or iso_dt > scan_end.isoformat()):
+                      continue
 
-                      ht = home_c.get('team') or {}
-                      at = away_c.get('team') or {}
-                      h_id = str(ht.get('id', ''))
-                      a_id = str(at.get('id', ''))
-                      h_name = ht.get('shortDisplayName') or ht.get('displayName', '')
-                      a_name = at.get('shortDisplayName') or at.get('displayName', '')
-                      iso_dt = (ev.get('date') or '')[:10]
+                  st_type = (comp.get('status') or ev.get('status') or {}).get('type') or {}
+                  state = st_type.get('state', '')
+                  completed = st_type.get('completed', False)
 
-                      st_type = (comp.get('status') or ev.get('status') or {}).get('type') or {}
-                      state = st_type.get('state', '')
-                      completed = st_type.get('completed', False)
-
-                      if state == 'pre' and iso_dt >= (today - datetime.timedelta(days=1)).isoformat():
-                          upcoming_map[ev_id] = {
-                              'id': ev_id, 'div': code, 'dt': iso_dt, 'h': h_name, 'a': a_name
+                  if state == 'pre' and iso_dt >= (today - datetime.timedelta(days=1)).isoformat():
+                      upcoming_map[ev_id] = {
+                          'id': ev_id, 'div': code, 'dt': iso_dt, 'h': h_name, 'a': a_name
+                      }
+                      cnt_pre += 1
+                  elif state == 'post' or completed is True:
+                      cnt_post += 1
+                      if ev_id not in existing_matches or existing_matches[ev_id].get('v') != 2:
+                          h_names = {str(ht.get('displayName', '')).lower(), h_name.lower()}
+                          a_names = {str(at.get('displayName', '')).lower(), a_name.lower()}
+                          hb, ab, hm, am = extract_cards_from_events(
+                              comp.get('details'), h_id, a_id, h_names, a_names
+                          )
+                          existing_matches[ev_id] = {
+                              'id': ev_id, 'div': code, 'dt': iso_dt,
+                              'h': h_name, 'a': a_name,
+                              'hb': hb, 'ab': ab, 'hm': hm, 'am': am,
+                              'v': 1
                           }
-                          found_pre += 1
-                      elif state == 'post' or completed is True:
-                          found_post += 1
-                          if ev_id not in existing_matches or existing_matches[ev_id].get('v') != 2:
-                              h_names = {str(ht.get('displayName', '')).lower(), h_name.lower()}
-                              a_names = {str(at.get('displayName', '')).lower(), a_name.lower()}
-                              hb, ab, hm, am = extract_cards_from_events(
-                                  comp.get('details'), h_id, a_id, h_names, a_names
-                              )
-                              existing_matches[ev_id] = {
-                                  'id': ev_id, 'div': code, 'dt': iso_dt,
-                                  'h': h_name, 'a': a_name,
-                                  'hb': hb, 'ab': ab, 'hm': hm, 'am': am,
-                                  'v': 1
-                              }
-                              meta_for_enrichment[ev_id] = (slug, h_id, a_id, h_names, a_names)
+                          meta_for_enrichment[ev_id] = (slug, h_id, a_id, h_names, a_names)
+              return cnt_post, cnt_pre
 
-              print(f"{code} ({slug}): {found_post} completed, {found_pre} upcoming")
+          month_mode_ok = True
 
-          # Keep newest matches so every team has up to 7 recent games (guarantees full Last 6)
+          for code, slug in LEAGUES.items():
+              base_url = f"https://site.api.espn.com/apis/site/v2/sports/soccer/{slug}/scoreboard"
+              base_payload = fetch_json(base_url)
+              seen_post, seen_pre = ingest_events((base_payload or {}).get('events'), code, slug)
+              cal_days = extract_calendar_days(base_payload, scan_start, scan_end)
+
+              # Strategy 1: Query by single month (dates=YYYYMM&limit=250) - no hyphenated range
+              month_hits = 0
+              if month_mode_ok:
+                  for ym in months_to_scan:
+                      time.sleep(0.25)
+                      p = fetch_json(f"{base_url}?dates={ym}&limit=250", retries=2)
+                      if p and p.get('events'):
+                          p_post, p_pre = ingest_events(p.get('events'), code, slug)
+                          seen_post += p_post
+                          seen_pre += p_pre
+                          month_hits += len(p.get('events'))
+                      elif p is None and ym == months_to_scan[0] and code == 'E0':
+                          month_mode_ok = False
+                          break
+
+              # Strategy 2: Automatic fallback to single-day queries (dates=YYYYMMDD) using league calendar
+              if month_hits < 15:
+                  days_to_fetch = cal_days if cal_days else [
+                      (scan_start + datetime.timedelta(days=i)).strftime('%Y%m%d')
+                      for i in range((scan_end - scan_start).days + 1)
+                  ]
+                  print(f"  {code}: falling back to {len(days_to_fetch)} single-day requests...")
+
+                  def fetch_day(d_str):
+                      time.sleep(0.1)
+                      return fetch_json(f"{base_url}?dates={d_str}", retries=2, base_delay=0.8)
+
+                  with concurrent.futures.ThreadPoolExecutor(max_workers=6) as pool:
+                      for p in pool.map(fetch_day, days_to_fetch):
+                          if p and p.get('events'):
+                              p_post, p_pre = ingest_events(p.get('events'), code, slug)
+                              seen_post += p_post
+                              seen_pre += p_pre
+
+              print(f"{code} ({slug}): {seen_post} completed events scanned, {seen_pre} upcoming")
+
+          # Keep newest matches so every team retains up to 7 recent games (guarantees full Last 6)
           all_sorted = sorted(existing_matches.values(), key=lambda x: (x['dt'], x['id']), reverse=True)
           team_counts = {}
           kept_matches = []
@@ -243,9 +291,9 @@ jobs:
                   team_counts[hk] = team_counts.get(hk, 0) + 1
                   team_counts[ak] = team_counts.get(ak, 0) + 1
 
-          # Enrich only newly kept matches from ESPN summary endpoint to get exact yellow card minutes
+          # Enrich newly kept matches from ESPN summary endpoint for exact yellow card minutes
           to_enrich = [m for m in kept_matches if m.get('v') != 2 and m['id'] in meta_for_enrichment]
-          print(f"Enriching {len(to_enrich)} matches with exact yellow card minutes from ESPN summary...")
+          print(f"Enriching {len(to_enrich)} matches with exact yellow card minutes...")
 
           def enrich_match(m):
               slug, h_id, a_id, h_names, a_names = meta_for_enrichment[m['id']]
