@@ -1,4 +1,4 @@
-name: Update Last-6 Yellow Card Timing Data (FotMob)
+name: Update Last-10 Yellow Card Timing Data (FotMob)
 
 on:
   schedule:
@@ -11,7 +11,7 @@ permissions:
 jobs:
   update-timing:
     runs-on: ubuntu-latest
-    timeout-minutes: 25
+    timeout-minutes: 30
     steps:
       - name: Checkout Repository
         uses: actions/checkout@v4
@@ -21,7 +21,9 @@ jobs:
           python3 -m pip install -q playwright
           python3 -m playwright install chromium
 
-      - name: Fetch Last-6 Matches & Exact Yellow Card Minutes from FotMob
+      - name: Fetch Last-10 Matches & Exact Yellow Card Minutes from FotMob
+        env:
+          PYTHONUNBUFFERED: "1"
         run: |
           mkdir -p data
           python3 - << 'PYEOF'
@@ -90,7 +92,6 @@ jobs:
                   sub = payload.get(key)
                   if isinstance(sub, dict) and isinstance(sub.get('allMatches'), list):
                       return sub['allMatches']
-              # Check Next.js fallback map
               fb = payload.get('fallback')
               if isinstance(fb, dict):
                   for v in fb.values():
@@ -126,7 +127,6 @@ jobs:
                       continue
                   etype = str(e.get('type') or '').lower()
                   card_type = str(e.get('card') or '').lower()
-                  # Include standard Yellow and 2nd Yellow (YellowRed), exclude straight Red
                   if etype != 'card' or 'yellow' not in card_type:
                       continue
                   bucket, lbl = parse_minute_bucket(
@@ -160,7 +160,6 @@ jobs:
               page.on('response', handle_response)
               try:
                   await page.goto(page_url, wait_until='domcontentloaded', timeout=30000)
-                  # Wait briefly for FotMob XHR payload or hydrated Next.js data
                   for _ in range(18):
                       if 'json' in captured:
                           break
@@ -182,7 +181,6 @@ jobs:
               return captured.get('json'), captured.get('error')
 
           async def main():
-              # Load existing FotMob matches to avoid re-scraping already completed games
               existing_fotmob = {}
               if os.path.exists(BUNDLE_PATH):
                   try:
@@ -222,7 +220,6 @@ jobs:
                       "Object.defineProperty(navigator, 'webdriver', { get: () => undefined });"
                   )
 
-                  # Block heavy assets so pages load quickly and politely
                   async def block_assets(route):
                       rtype = route.request.resource_type
                       url = route.request.url
@@ -235,13 +232,12 @@ jobs:
 
                   await context.route("**/*", block_assets)
 
-                  # Step 1: Fetch full fixture list for all 8 leagues (1 page per league)
+                  # Step 1: Fetch full fixture list for all 8 leagues
                   for code, (lid, slug) in LEAGUES.items():
                       url = f"https://www.fotmob.com/leagues/{lid}/fixtures/{slug}"
                       data, err = await load_json_via_page(context, url, "api/data/leagues")
                       matches = find_all_matches(data)
                       if not matches:
-                          # Retry once via overview tab
                           alt_url = f"https://www.fotmob.com/leagues/{lid}/overview/{slug}"
                           data, err = await load_json_via_page(context, alt_url, "api/data/leagues")
                           matches = find_all_matches(data)
@@ -291,7 +287,7 @@ jobs:
                       print(f"{code} (FotMob ID {lid}): {c_fin} finished, {c_up} upcoming" + (f" [note: {err}]" if err and not matches else ""))
                       await asyncio.sleep(0.5)
 
-                  # Step 2: Filter to keep only the last 7 finished matches per team (guarantees Last 6)
+                  # Step 2: Keep last 11 finished matches per team (guarantees full Last 10)
                   all_fin_sorted = sorted(
                       finished_candidates.values(),
                       key=lambda x: (x['dt'], x['id']),
@@ -302,7 +298,7 @@ jobs:
                   for m in all_fin_sorted:
                       hk = (m['div'], m['h'])
                       ak = (m['div'], m['a'])
-                      if team_counts.get(hk, 0) < 7 or team_counts.get(ak, 0) < 7:
+                      if team_counts.get(hk, 0) < 11 or team_counts.get(ak, 0) < 11:
                           selected.append(m)
                           team_counts[hk] = team_counts.get(hk, 0) + 1
                           team_counts[ak] = team_counts.get(ak, 0) + 1
@@ -347,7 +343,6 @@ jobs:
 
                   await browser.close()
 
-              # Build final compact bundle strictly from kept FotMob matches
               final_matches = [existing_fotmob[m['id']] for m in selected if m['id'] in existing_fotmob]
               final_matches.sort(key=lambda x: (x['dt'], x['id']), reverse=True)
               upcoming_list = sorted(upcoming_map.values(), key=lambda x: (x['dt'], x['div']))
@@ -358,7 +353,7 @@ jobs:
 
               out_bundle = {
                   'updated_at': now_dt.strftime('%Y-%m-%d %H:%M UTC'),
-                  'window': 'Last 6 Matches',
+                  'window': 'Last 10 Matches',
                   'source': 'FotMob',
                   'matches': final_matches,
                   'upcoming': upcoming_list
@@ -379,6 +374,6 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add data/timing_bundle.json
-          git diff --staged --quiet || git commit -m "Update last-6 yellow card timing bundle (FotMob)"
+          git diff --staged --quiet || git commit -m "Update last-10 yellow card timing bundle (FotMob)"
           git push
           curl -fsS "https://purge.jsdelivr.net/gh/${GITHUB_REPOSITORY}@main/data/timing_bundle.json" || true
