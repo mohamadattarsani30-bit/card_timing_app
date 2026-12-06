@@ -3,9 +3,9 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <meta name="description" content="Last 6 Matches Football Yellow Card Timing Analyzer across 1st Half & 2nd Half Early, Mid, and Late windows.">
+  <meta name="description" content="Last 10 Matches Football Yellow Card Timing Analyzer across 1st Half & 2nd Half Early, Mid, and Late windows.">
   <meta name="theme-color" content="#090d16">
-  <title>HalfCard Pro | Last 6 Matches Yellow Card Timing</title>
+  <title>HalfCard Pro | Last 10 Matches Yellow Card Timing</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700;800;900&display=swap" rel="stylesheet">
   <style>
@@ -23,7 +23,7 @@
     <div class="flex items-center justify-between px-4 py-3 bg-slate-900 border-b border-slate-800">
       <div class="flex items-center gap-2">
         <span class="px-2 py-0.5 rounded bg-yellow-500/20 text-yellow-400 text-[11px] font-bold uppercase tracking-wider">Sponsored Ad</span>
-        <span id="adReasonText" class="text-xs text-slate-400 hidden sm:inline">Loading Last-6 Card Timing Engine...</span>
+        <span id="adReasonText" class="text-xs text-slate-400 hidden sm:inline">Loading Last-10 Card Timing Engine...</span>
       </div>
       <div class="flex items-center gap-3">
         <div id="adTimerBadge" class="px-3 py-1 rounded-full bg-slate-800 border border-slate-700 text-xs font-bold text-amber-400">
@@ -48,16 +48,16 @@
     <header class="glass rounded-2xl p-4 md:p-6 flex flex-col lg:flex-row items-start lg:items-center justify-between gap-4">
       <div class="flex items-start gap-3.5">
         <div class="w-12 h-14 rounded-xl bg-gradient-to-b from-yellow-300 to-amber-500 border-2 border-yellow-100 flex flex-col items-center justify-center text-slate-950 font-black shadow-lg shrink-0 leading-none">
-          <span class="text-[10px]">LAST 6</span>
+          <span class="text-[10px]">LAST 10</span>
           <span class="text-sm mt-0.5">CARD</span>
         </div>
         <div>
           <div class="inline-flex flex-wrap items-center gap-2 px-2.5 py-0.5 rounded-full bg-emerald-500/10 border border-emerald-500/30 text-emerald-400 text-[11px] font-bold mb-1">
-            <span>LAST 6 MATCHES TIMING ENGINE</span>
+            <span>LAST 10 MATCHES TIMING ENGINE</span>
             <span id="lastSyncBadge" class="text-slate-400">| Syncing...</span>
           </div>
-          <h1 class="text-xl md:text-2xl font-extrabold text-white tracking-tight">HalfCard Pro: Last-6 Yellow Card Timing Summary</h1>
-          <p class="text-slate-400 text-xs mt-0.5">Strict 6-match rolling window per team — filter & sort by 1st Half, 2nd Half, Early, Mid, or Late card timing.</p>
+          <h1 class="text-xl md:text-2xl font-extrabold text-white tracking-tight">HalfCard Pro: Last-10 Yellow Card Timing Summary</h1>
+          <p class="text-slate-400 text-xs mt-0.5">Strict 10-match rolling window per team — filter & sort by 1st Half, 2nd Half, Early, Mid, or Late card timing.</p>
         </div>
       </div>
 
@@ -93,7 +93,7 @@
       <!-- KPI Cards -->
       <div class="grid grid-cols-2 lg:grid-cols-4 gap-3">
         <div class="bg-slate-900/90 p-3.5 rounded-xl border border-slate-800">
-          <div class="text-[11px] text-slate-400">Teams Tracked (Last 6)</div>
+          <div class="text-[11px] text-slate-400">Teams Tracked (Last 10)</div>
           <div id="kpiTeams" class="text-xl font-extrabold text-white mt-1">0</div>
         </div>
         <div class="bg-slate-900/90 p-3.5 rounded-xl border border-slate-800">
@@ -134,7 +134,7 @@
           <label class="block text-[11px] font-bold text-slate-400 uppercase">Analysis View</label>
           <div class="grid grid-cols-2 gap-1.5">
             <button id="tabTeams" onclick="setTab('teams')" class="py-2 rounded-xl text-xs font-extrabold bg-emerald-500 text-slate-950 shadow">
-              🏆 Teams Last 6 (<span id="cntTeams">0</span>)
+              🏆 Teams Last 10 (<span id="cntTeams">0</span>)
             </button>
             <button id="tabUpcoming" onclick="setTab('upcoming')" class="py-2 rounded-xl text-xs font-bold bg-slate-900 text-slate-300 border border-slate-700">
               📅 Upcoming (<span id="cntUpcoming">0</span>)
@@ -146,7 +146,7 @@
         <div class="md:col-span-4 space-y-1.5">
           <label class="block text-[11px] font-bold text-yellow-400 uppercase">Filter & Sort By Time Window</label>
           <select id="metricFilter" onchange="renderActiveTab()" class="w-full bg-slate-950 border border-yellow-500/40 rounded-xl px-3 py-2 text-xs text-white font-bold">
-            <optgroup label="Half Totals (Last 6 Matches)">
+            <optgroup label="Half Totals (Last 10 Matches)">
               <option value="h1" selected>1st Half Total (1–45+')</option>
               <option value="h2">2nd Half Total (46–90+')</option>
               <option value="total">Full Match Total (1–90+')</option>
@@ -200,17 +200,18 @@
         <div class="flex flex-wrap items-center gap-2">
           <select id="minHitFilter" onchange="renderActiveTab()" class="bg-slate-950 border border-slate-700 rounded-lg px-2.5 py-1.5 text-xs text-slate-200 font-semibold">
             <option value="0">All Teams (No Min)</option>
-            <option value="2">≥ 2/6 Games with Card</option>
-            <option value="3">≥ 3/6 Games with Card</option>
-            <option value="4">≥ 4/6 Games with Card</option>
-            <option value="5">≥ 5/6 Games with Card</option>
+            <option value="3">≥ 3/10 Games with Card</option>
+            <option value="5">≥ 5/10 Games with Card</option>
+            <option value="6">≥ 6/10 Games with Card</option>
+            <option value="7">≥ 7/10 Games with Card</option>
+            <option value="8">≥ 8/10 Games with Card</option>
           </select>
           <input id="searchBox" type="text" oninput="renderActiveTab()" placeholder="Search team..." class="bg-slate-950 border border-slate-700 rounded-lg px-3 py-1.5 text-xs text-white w-40 focus:outline-none focus:border-yellow-400">
         </div>
       </div>
 
       <div class="text-[11px] text-slate-400">
-        💡 Tap any team row to expand its exact <b>6 recent matches</b> and exact card minutes.
+        💡 Tap any team row to expand its exact <b>10 recent matches</b> and exact card minutes.
       </div>
 
       <!-- Summary Table -->
@@ -230,8 +231,8 @@
     // =========================================================================
     const ADSTERRA_DIRECT_LINK = "https://asiafilm.org/4/052064ca4ffd0916d363a8d4ca962a64";
     const ENABLE_STARTUP_AD = true;
-    const LAST_N = 6;
-    const CACHE_KEY = 'halfcard_last6_cache_v4';
+    const LAST_N = 10;
+    const CACHE_KEY = 'halfcard_last10_cache_v5';
     const CACHE_TTL_MS = 6 * 60 * 60 * 1000;
 
     const DATA_MIRRORS = [
@@ -317,7 +318,7 @@
     }
 
     async function loadData(force = false) {
-      document.getElementById('statusText').innerText = 'Syncing Last-6 data...';
+      document.getElementById('statusText').innerText = 'Syncing Last-10 data...';
       let cached = null;
       try { cached = JSON.parse(localStorage.getItem(CACHE_KEY) || 'null'); } catch (e) {}
 
@@ -328,7 +329,7 @@
         return;
       }
 
-      const bucket = Math.floor(Date.now() / CACHE_TTL_MS);
+      const bucket = force ? Date.now() : Math.floor(Date.now() / CACHE_TTL_MS);
       for (const m of DATA_MIRRORS) {
         const url = m.local ? m.url : `${m.url}?v=${bucket}`;
         const res = await fetchWithTimeout(url, m.local ? 3000 : 7000);
@@ -488,14 +489,14 @@
       }).join('') + `</div>`;
     }
 
-    function renderLast6Pills(games, scope, metric) {
-      return `<div class="flex items-center gap-1">` + games.map(g => {
+    function renderLastNPills(games, scope, metric) {
+      return `<div class="flex items-center gap-0.5 min-w-[215px]">` + games.map(g => {
         const arr = scope === 'own' ? g.own : g.match;
         const val = getMetricValue(arr, metric);
         const cls = val >= 2
           ? 'bg-red-500/30 text-red-200 border-red-400/50'
           : (val === 1 ? 'bg-yellow-500/25 text-yellow-200 border-yellow-400/40' : 'bg-slate-900 text-slate-500 border-slate-800');
-        return `<span class="w-6 h-6 rounded-md border flex items-center justify-center font-extrabold text-[11px] ${cls}" title="${g.dt} (${g.venue}) vs ${g.opp}: ${val} cards">${val}</span>`;
+        return `<span class="w-5 h-5 rounded border flex items-center justify-center font-extrabold text-[10px] ${cls}" title="${g.dt} (${g.venue}) vs ${g.opp}: ${val} cards">${val}</span>`;
       }).join('') + `</div>`;
     }
 
@@ -538,8 +539,8 @@
           <th class="p-2.5">Team (Games)</th>
           <th class="p-2.5 text-yellow-400">Selected: ${metricLabel}</th>
           <th class="p-2.5">Hit Rate</th>
-          <th class="p-2.5">H1 / H2 (6G)</th>
-          <th class="p-2.5">Last 6 Form (Newest → Oldest)</th>
+          <th class="p-2.5">H1 / H2 (10G)</th>
+          <th class="p-2.5">Last 10 Form (Newest → Oldest)</th>
           <th class="p-2.5">6-Window Timing Summary (Early / Mid / Late)</th>
         </tr>`;
 
@@ -550,6 +551,7 @@
 
         tbody.innerHTML = rows.map((r, i) => {
           const isOpen = state.expandedKey === r.key;
+          const highHit = r.hits >= Math.ceil(r.gCount * 0.6);
           const mainRow = `
             <tr onclick="toggleExpand('${r.key.replace(/'/g, "\\'")}')" class="cursor-pointer hover:bg-slate-900/90 transition ${isOpen ? 'bg-slate-900/95' : ''}">
               <td class="p-2.5 text-slate-500 font-mono">${i + 1}</td>
@@ -564,12 +566,12 @@
                 <div class="font-black text-yellow-400 text-sm">${r.valSum} <span class="text-[11px] font-semibold text-slate-300">(${r.valAvg.toFixed(2)}/g)</span></div>
               </td>
               <td class="p-2.5">
-                <span class="px-2 py-0.5 rounded-full text-[11px] font-extrabold ${r.hits >= 4 ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-slate-800 text-slate-300'}">${r.hits}/${r.gCount}</span>
+                <span class="px-2 py-0.5 rounded-full text-[11px] font-extrabold ${highHit ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40' : 'bg-slate-800 text-slate-300'}">${r.hits}/${r.gCount}</span>
               </td>
               <td class="p-2.5 font-bold">
                 <span class="text-sky-300">${r.h1}</span> <span class="text-slate-600">/</span> <span class="text-amber-300">${r.h2}</span>
               </td>
-              <td class="p-2.5">${renderLast6Pills(r.games, scope, metric)}</td>
+              <td class="p-2.5">${renderLastNPills(r.games, scope, metric)}</td>
               <td class="p-2.5">${renderMiniTimeline(r.b6, true)}</td>
             </tr>`;
 
@@ -603,7 +605,7 @@
             <tr class="bg-slate-900/60">
               <td colspan="7" class="p-3">
                 <div class="text-[11px] font-bold text-yellow-400 mb-2">Exact Last ${r.gCount} Matches Breakdown for ${r.name} (${scope === 'own' ? 'Team Own Cards' : 'Total Match Cards'}):</div>
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">${detailCards}</div>
+                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2">${detailCards}</div>
               </td>
             </tr>`;
         }).join('');
@@ -632,7 +634,7 @@
         state.currentRows = rows;
         thead.innerHTML = `<tr>
           <th class="p-2.5">Div / Date</th>
-          <th class="p-2.5">Upcoming Match (Based on Last 6)</th>
+          <th class="p-2.5">Upcoming Match (Based on Last 10)</th>
           <th class="p-2.5 text-yellow-400">Exp: ${metricLabel}</th>
           <th class="p-2.5 text-sky-400">1st Half (O0.5%)</th>
           <th class="p-2.5 text-amber-300">2nd Half (O0.5%)</th>
@@ -709,13 +711,13 @@
       });
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
-      a.download = `halfcard_last6_${state.tab}_${state.league}.csv`;
+      a.download = `halfcard_last10_${state.tab}_${state.league}.csv`;
       a.click();
     }
 
     window.onload = () => {
       loadData(false);
-      if (ENABLE_STARTUP_AD) triggerAdGate('Loading HalfCard Pro Last-6 Engine...');
+      if (ENABLE_STARTUP_AD) triggerAdGate('Loading HalfCard Pro Last-10 Engine...');
     };
   </script>
 </body>
