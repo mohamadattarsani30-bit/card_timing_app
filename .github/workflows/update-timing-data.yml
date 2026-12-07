@@ -30,7 +30,7 @@ jobs:
           import asyncio, datetime, json, os, re, sys
           from playwright.async_api import async_playwright
 
-          # 8 supported leagues with their verified FotMob IDs & URL slugs
+          # 9 supported leagues with their verified FotMob IDs & URL slugs
           LEAGUES = {
               'E0':  (47, 'premier-league'),
               'SP1': (87, 'laliga'),
@@ -39,7 +39,8 @@ jobs:
               'F1':  (53, 'ligue-1'),
               'P1':  (61, 'liga-portugal'),
               'T1':  (71, 'super-lig'),
-              'N1':  (57, 'eredivisie')
+              'N1':  (57, 'eredivisie'),
+              'G1':  (135, 'super-league')
           }
 
           BUNDLE_PATH = 'data/timing_bundle.json'
@@ -232,7 +233,7 @@ jobs:
 
                   await context.route("**/*", block_assets)
 
-                  # Step 1: Fetch full fixture list for all 8 leagues
+                  # Step 1: Fetch full fixture list for all 9 leagues
                   for code, (lid, slug) in LEAGUES.items():
                       url = f"https://www.fotmob.com/leagues/{lid}/fixtures/{slug}"
                       data, err = await load_json_via_page(context, url, "api/data/leagues")
@@ -374,6 +375,6 @@ jobs:
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add data/timing_bundle.json
-          git diff --staged --quiet || git commit -m "Update last-10 yellow card timing bundle (FotMob)"
+          git diff --staged --quiet || git commit -m "Update last-10 yellow card timing bundle + Greece (FotMob)"
           git push
           curl -fsS "https://purge.jsdelivr.net/gh/${GITHUB_REPOSITORY}@main/data/timing_bundle.json" || true
